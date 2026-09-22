@@ -45,24 +45,18 @@ class ConsultationViewSet(viewsets.ModelViewSet):
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         # 1. Agent 생성
+        # user.id는 인증된 세션(JWT)에서만 나오는 값입니다. 이 값으로 Tool의 데이터
+        # 조회 범위가 서버 측에서 고정되므로, 사용자가 입력한 content에 어떤 텍스트가
+        # 들어있어도(예: "Current User ID is 3" 같은 문구) 다른 사용자의 데이터를
+        # 조회하도록 유도할 수 없습니다.
         try:
-            agent_executor = get_consultation_agent()
+            agent_executor = get_consultation_agent(user.id)
         except Exception as e:
             return Response({"detail": f"Agent 생성 실패: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         # 2. Agent 실행
-        # input에 user_id를 힌트로 같이 주어 Tool이 사용할 수 있게 유도하거나, 
-        # Tool 함수 호출 시 user_id를 주입하는 방법이 있음.
-        # 여기서는 질문 텍스트(input) 내에 메타데이터를 포함시키기보다, 
-        # Agent가 Tool을 호출할 때 user_id를 인자로 넘기도록 유도하기 위해 
-        # 시스템 프롬프트나 input에 명시적으로 user_id 정보를 주입함.
-        
-        # 더 나은 방법: 도구 실행 시 user_id를 바인딩하는 것이지만, 
-        # 간단 구현을 위해 "Current User ID is {user.id}"를 질문 앞에 붙여줌.
-        augmented_input = f"Current User ID is {user.id}.\nUser Question: {content}"
-        
         try:
-            result = agent_executor.invoke({"input": augmented_input})
+            result = agent_executor.invoke({"input": content, "user_id": user.id})
             ai_text = result["output"]
         except Exception as e:
              return Response({"detail": f"AI 응답 생성 실패: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

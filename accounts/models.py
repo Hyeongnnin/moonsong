@@ -1,6 +1,9 @@
 # accounts/models.py
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.utils import timezone
+from datetime import timedelta
+import secrets
 import uuid
 import os
 
@@ -32,3 +35,38 @@ class User(AbstractUser):
 
     def __str__(self):
         return self.nickname or self.username
+
+
+class PasswordResetCode(models.Model):
+    """비밀번호 재설정용 이메일 인증 코드.
+
+    기존에는 username+email+nickname 일치만으로 비밀번호를 바꿀 수 있어
+    본인 확인 없이 계정 탈취가 가능했다. 이제는 등록된 이메일로 발송한
+    일회용 코드를 추가로 검증해야 재설정할 수 있다.
+    """
+    CODE_TTL_MINUTES = 10
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="password_reset_codes")
+    code = models.CharField(max_length=6)
+    created_at = models.DateTimeField(auto_now_add=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["user", "code"])]
+
+    @staticmethod
+    def generate_code() -> str:
+        return f"{secrets.randbelow(1_000_000):06d}"
+
+    def is_valid(self) -> bool:
+        if self.used_at is not None:
+            return False
+        expires_at = self.created_at + timedelta(minutes=self.CODE_TTL_MINUTES)
+        return timezone.now() <= expires_at
+
+    def mark_used(self):
+        self.used_at = timezone.now()
+        self.save(update_fields=["used_at"])
+
+    def __str__(self):
+        return f"{self.user.username} - {self.created_at:%Y-%m-%d %H:%M}"

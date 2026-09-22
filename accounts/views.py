@@ -3,10 +3,12 @@ from rest_framework import generics, permissions, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from .serializers import SignupSerializer, UserSerializer, ProfileImageUploadSerializer, ProfileSerializer
-from .models import User
+from .models import User, PasswordResetCode
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
+from django.core.mail import send_mail
+from django.conf import settings
 
 class SignupView(generics.CreateAPIView):
     queryset = User.objects.all()
@@ -176,23 +178,82 @@ class VerifyUserView(APIView):
             return Response({'detail': '일치하는 사용자 정보를 찾을 수 없습니다.'}, status=status.HTTP_404_NOT_FOUND)
 
 
+class RequestPasswordResetView(APIView):
+    """
+    비밀번호 재설정 1단계: 본인 확인 정보(username+email+name)가 일치하면
+    등록된 이메일로 6자리 인증 코드를 발송한다.
+
+    [보안] 응답 메시지는 계정 존재 여부와 무관하게 동일하게 반환한다(사용자 열거 방지).
+    실제 코드는 오직 이메일로만 전달되므로, 이 API 호출 자체만으로는 계정 정보를 얻을 수 없다.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    GENERIC_MESSAGE = '입력하신 정보와 일치하는 계정이 있다면 인증 코드를 이메일로 발송했습니다.'
+
+    def post(self, request):
+        username = request.data.get('username')
+        email = request.data.get('email')
+        name = request.data.get('name')
+
+        if not username or not email or not name:
+            return Response({'detail': '아이디, 이름, 이메일을 모두 입력해주세요.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            user = User.objects.get(username=username, email=email, nickname=name)
+        except User.DoesNotExist:
+            # 계정이 없어도 동일한 메시지를 반환한다.
+            return Response({'detail': self.GENERIC_MESSAGE}, status=status.HTTP_200_OK)
+
+        code = PasswordResetCode.generate_code()
+        PasswordResetCode.objects.create(user=user, code=code)
+
+        send_mail(
+            subject='[근로로] 비밀번호 재설정 인증 코드',
+            message=(
+                f'{PasswordResetCode.CODE_TTL_MINUTES}분 이내에 아래 인증 코드를 입력해주세요.\n\n'
+                f'인증 코드: {code}\n\n'
+                '본인이 요청하지 않았다면 이 메일을 무시하세요.'
+            ),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            recipient_list=[user.email],
+            fail_silently=False,
+        )
+
+        return Response({'detail': self.GENERIC_MESSAGE}, status=status.HTTP_200_OK)
+
+
 class ResetPasswordView(APIView):
+    """
+    비밀번호 재설정 2단계: 이메일로 받은 인증 코드(code)를 함께 제출해야
+    실제로 비밀번호가 변경된다. code가 없거나, 만료(10분)되었거나, 이미
+    사용된 코드면 거부한다.
+    """
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
         username = request.data.get('username')
         email = request.data.get('email')
         name = request.data.get('name')
+        code = request.data.get('code')
         new_password = request.data.get('new_password')
         new_password_confirm = request.data.get('new_password_confirm')
 
-        if not all([username, email, name, new_password, new_password_confirm]):
-            return Response({'detail': '모든 필드를 입력해주세요.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not all([username, email, name, code, new_password, new_password_confirm]):
+            return Response({'detail': '모든 필드를 입력해주세요. (인증 코드 포함)'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             user = User.objects.get(username=username, email=email, nickname=name)
         except User.DoesNotExist:
             return Response({'detail': '일치하는 사용자 정보를 찾을 수 없습니다.'}, status=status.HTTP_404_NOT_FOUND)
+
+        reset_code = (
+            PasswordResetCode.objects
+            .filter(user=user, code=code, used_at__isnull=True)
+            .order_by('-created_at')
+            .first()
+        )
+        if not reset_code or not reset_code.is_valid():
+            return Response({'detail': '인증 코드가 올바르지 않거나 만료되었습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         if new_password != new_password_confirm:
             return Response({'detail': '새 비밀번호가 일치하지 않습니다.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -204,5 +265,6 @@ class ResetPasswordView(APIView):
 
         user.set_password(new_password)
         user.save()
+        reset_code.mark_used()
 
         return Response({'detail': '비밀번호가 성공적으로 변경되었습니다. 새 비밀번호로 로그인해주세요.'}, status=status.HTTP_200_OK)

@@ -10,22 +10,39 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/5.2/ref/settings/
 """
 
+import os
 from pathlib import Path
+from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# .env 파일 로드 (SECRET_KEY, DEBUG, OPENAI_API_KEY 등은 여기서 온다)
+load_dotenv(os.path.join(BASE_DIR, '.env'))
 
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-n@l%e)sn#j2#y^cayo9-$m3rrz#et+ciix2dy^y6!hgk+a(hh_'
+# .env에 SECRET_KEY가 없으면 개발 편의를 위한 기본값을 쓰지만, 운영 배포 전에는
+# 반드시 .env에 별도의 무작위 SECRET_KEY를 설정해야 한다.
+SECRET_KEY = os.getenv(
+    "SECRET_KEY",
+    "django-insecure-n@l%e)sn#j2#y^cayo9-$m3rrz#et+ciix2dy^y6!hgk+a(hh_",
+)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.getenv("DEBUG", "True").strip().lower() == "true"
 
-ALLOWED_HOSTS = []
+# 콤마로 구분된 호스트 목록을 .env의 ALLOWED_HOSTS에 설정 (예: "example.com,www.example.com")
+_allowed_hosts_env = os.getenv("ALLOWED_HOSTS", "").strip()
+if _allowed_hosts_env:
+    ALLOWED_HOSTS = [h.strip() for h in _allowed_hosts_env.split(",") if h.strip()]
+elif DEBUG:
+    ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
+else:
+    ALLOWED_HOSTS = []
 
 
 # Application definition
@@ -64,16 +81,20 @@ MIDDLEWARE = [
 ######################################################### 코드 추가 부분
 
 # Vue 개발 서버에서 오는 요청 허용
+# [보안] 이전에는 DEBUG=True일 때 CORS_ALLOW_ALL_ORIGINS=True로 모든 출처를 허용했다.
+# JWT를 Authorization 헤더로 보내는 구조라 CSRF 위험은 낮지만, 임의 출처의 스크립트가
+# 사용자의 브라우저를 통해 API를 호출하는 것을 막기 위해 화이트리스트만 사용한다.
+# 필요한 추가 출처는 .env의 CORS_ALLOWED_ORIGINS(콤마 구분)로 넣는다.
 CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",  # Vite 기본 포트 예시
-    "http://localhost:8080",  # Vue CLI 예시
+    "http://localhost:5173",  # Vite 기본 포트
+    "http://localhost:8080",  # Vue CLI 등
     "http://127.0.0.1:5173",
     "http://127.0.0.1:8080",
 ]
+_extra_cors_origins = os.getenv("CORS_ALLOWED_ORIGINS", "").strip()
+if _extra_cors_origins:
+    CORS_ALLOWED_ORIGINS += [o.strip() for o in _extra_cors_origins.split(",") if o.strip()]
 
-# 개발 편의를 위해 로컬 DEBUG 모드에서는 모든 출처 허용
-if DEBUG:
-    CORS_ALLOW_ALL_ORIGINS = True
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
@@ -85,14 +106,21 @@ REST_FRAMEWORK = {
 
 AUTH_USER_MODEL = "accounts.User"
 
-# OpenAI API 키 (GMS에서 환경변수로 내려준다고 가정)
-import os
-from dotenv import load_dotenv
-
-# .env 파일 로드
-load_dotenv(os.path.join(BASE_DIR, '.env'))
-
+# OpenAI API 키 (.env 또는 배포 환경변수로 주입)
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
+
+# 이메일 발송 설정 (비밀번호 재설정 인증 코드 발송용)
+# 기본값은 콘솔 백엔드: 실제 메일을 보내지 않고 runserver 콘솔에 내용을 출력한다.
+# 운영/데모 환경에서는 .env에 EMAIL_BACKEND, EMAIL_HOST 등을 설정해 실제 SMTP로 교체한다.
+# 예) Gmail: EMAIL_HOST=smtp.gmail.com, EMAIL_PORT=587, EMAIL_USE_TLS=True,
+#     EMAIL_HOST_USER=<gmail 주소>, EMAIL_HOST_PASSWORD=<앱 비밀번호>
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "django.core.mail.backends.console.EmailBackend")
+EMAIL_HOST = os.getenv("EMAIL_HOST", "")
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.getenv("EMAIL_USE_TLS", "True").strip().lower() == "true"
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "no-reply@labor-law-diagnosis.local")
 
 
 #######################################################3

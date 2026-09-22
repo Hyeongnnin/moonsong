@@ -70,9 +70,9 @@
 
         <!-- Find PW Form -->
         <div v-else class="space-y-4">
-          <div v-if="!pwVerified">
+          <div v-if="!codeSent">
             <p class="text-sm text-gray-500 mb-4">
-              비밀번호를 재설정하기 위해 본인 확인이 필요합니다.
+              아이디/이름/이메일을 입력하면 등록된 이메일로 인증 코드를 보내드립니다.
             </p>
             <div class="space-y-3">
               <div>
@@ -107,21 +107,34 @@
              <div v-if="findPwError" class="mt-3 p-3 bg-red-50 text-red-600 rounded-lg text-sm">
               {{ findPwError }}
             </div>
+            <div v-if="findPwNotice" class="mt-3 p-3 bg-blue-50 text-blue-700 rounded-lg text-sm">
+              {{ findPwNotice }}
+            </div>
 
             <button
-              @click="handleVerifyUser"
+              @click="handleRequestCode"
               :disabled="loading"
               class="mt-4 w-full py-2.5 rounded-lg bg-brand-600 text-white text-sm font-medium hover:bg-brand-700 disabled:opacity-60 transition-colors"
             >
-              {{ loading ? '확인 중...' : '확인' }}
+              {{ loading ? '전송 중...' : '인증 코드 받기' }}
             </button>
           </div>
 
-          <!-- Reset Password Form (Shown after verification) -->
+          <!-- Code + Reset Password Form (Shown after code request) -->
           <div v-else class="space-y-4 animate-in fade-in slide-in-from-bottom-2 duration-300">
-             <p class="text-sm text-green-600 font-medium mb-4">
-              본인 확인이 완료되었습니다. 새 비밀번호를 설정해주세요.
+             <p class="text-sm text-green-600 font-medium mb-1">
+              이메일로 인증 코드를 보냈습니다 (10분 이내 유효).
             </p>
+             <div>
+                <label class="block text-sm font-medium text-gray-700 mb-1">인증 코드</label>
+                <input
+                  v-model="resetCode"
+                  type="text"
+                  maxlength="6"
+                  class="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-brand-500 tracking-widest"
+                  placeholder="6자리 숫자"
+                />
+              </div>
              <div>
                 <label class="block text-sm font-medium text-gray-700 mb-1">새 비밀번호</label>
                 <input
@@ -154,6 +167,13 @@
               class="w-full py-2.5 rounded-lg bg-brand-600 text-white text-sm font-medium hover:bg-brand-700 disabled:opacity-60 transition-colors"
             >
               {{ loading ? '변경 중...' : '비밀번호 변경 완료' }}
+            </button>
+            <button
+              @click="codeSent = false"
+              type="button"
+              class="w-full text-xs text-gray-400 hover:text-gray-600 transition-colors"
+            >
+              정보를 다시 입력할래요
             </button>
           </div>
         </div>
@@ -192,10 +212,12 @@ const findIdError = ref('');
 const findPwId = ref('');
 const findPwName = ref('');
 const findPwEmail = ref('');
-const pwVerified = ref(false);
+const codeSent = ref(false);
 const findPwError = ref('');
+const findPwNotice = ref('');
 
 // Reset PW State
+const resetCode = ref('');
 const newPassword = ref('');
 const newPasswordConfirm = ref('');
 const resetError = ref('');
@@ -225,29 +247,36 @@ async function handleFindId() {
   }
 }
 
-async function handleVerifyUser() {
+async function handleRequestCode() {
    if (!findPwId.value || !findPwName.value || !findPwEmail.value) {
     findPwError.value = '모든 정보를 입력해주세요.';
     return;
   }
   loading.value = true;
   findPwError.value = '';
+  findPwNotice.value = '';
 
   try {
-    await apiClient.post('/accounts/verify-user/', {
+    const res = await apiClient.post('/accounts/request-password-reset/', {
       username: findPwId.value,
       name: findPwName.value,
       email: findPwEmail.value
     });
-    pwVerified.value = true;
+    // 계정 존재 여부와 무관하게 서버가 항상 동일한 메시지를 반환한다(사용자 열거 방지).
+    findPwNotice.value = res.data?.detail || '인증 코드를 발송했습니다.';
+    codeSent.value = true;
   } catch (e: any) {
-    findPwError.value = e.response?.data?.detail || '정보가 일치하는 사용자를 찾을 수 없습니다.';
+    findPwError.value = e.response?.data?.detail || '요청에 실패했습니다. 잠시 후 다시 시도해주세요.';
   } finally {
     loading.value = false;
   }
 }
 
 async function handleResetPassword() {
+  if (!resetCode.value) {
+    resetError.value = '이메일로 받은 인증 코드를 입력해주세요.';
+    return;
+  }
   if (!newPassword.value || !newPasswordConfirm.value) {
     resetError.value = '새 비밀번호를 입력해주세요.';
     return;
@@ -265,6 +294,7 @@ async function handleResetPassword() {
       username: findPwId.value,
       name: findPwName.value,
       email: findPwEmail.value,
+      code: resetCode.value,
       new_password: newPassword.value,
       new_password_confirm: newPasswordConfirm.value
     });
